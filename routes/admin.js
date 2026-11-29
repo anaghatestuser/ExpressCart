@@ -20,7 +20,8 @@ const {
     allowedMimeType,
     fileSizeLimit,
     checkDirectorySync,
-    sendEmail
+    sendEmail,
+    regenerateSession
 } = require('../lib/common');
 const {
     getConfig,
@@ -48,7 +49,7 @@ router.get('/admin', restrict, (req, res, next) => {
 });
 
 // logout
-router.get('/admin/logout', (req, res) => {
+router.post('/admin/logout', (req, res) => {
     req.session.user = null;
     req.session.message = null;
     req.session.messageType = null;
@@ -101,8 +102,11 @@ router.post('/admin/login_action', async (req, res) => {
 
     // we have a user under that email so we compare the password
     bcrypt.compare(req.body.password, user.userPassword)
-        .then((result) => {
+        .then(async (result) => {
             if(result){
+                // Rotate the session ID as the session is now authenticated
+                await regenerateSession(req);
+
                 req.session.user = req.body.email;
                 req.session.usersName = user.usersName;
                 req.session.userId = user._id.toString();
@@ -111,6 +115,9 @@ router.post('/admin/login_action', async (req, res) => {
                 return;
             }
             // password is not correct
+            res.status(400).json({ message: 'Access denied. Check password and try again.' });
+        })
+        .catch((err) => {
             res.status(400).json({ message: 'Access denied. Check password and try again.' });
         });
 });

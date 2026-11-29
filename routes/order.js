@@ -244,7 +244,7 @@ router.get('/admin/orders/filter/:search', restrict, async (req, res, next) => {
 });
 
 // order product
-router.get('/admin/order/delete/:id', restrict, async(req, res) => {
+router.post('/admin/order/delete/:id', restrict, async(req, res) => {
     const db = req.app.db;
 
     // remove the order

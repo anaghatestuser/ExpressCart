@@ -153,10 +153,6 @@ router.get('/payment/:orderId', async (req, res, next) => {
     });
 });
 
-router.get('/emptycart', async (req, res, next) => {
-    emptyCart(req, res, '');
-});
-
 router.get('/checkout/information', async (req, res, next) => {
     const config = req.app.config;
 
@@ -1045,7 +1041,7 @@ router.get('/category/:cat/:pageNum?', (req, res) => {
 
 // Language setup in cookie
 router.get('/lang/:locale', (req, res) => {
-    res.cookie('locale', req.params.locale, { maxAge: 900000, httpOnly: true });
+    res.cookie('locale', req.params.locale, { maxAge: 900000, httpOnly: true, sameSite: 'lax' });
     res.redirect('back');
 });
 

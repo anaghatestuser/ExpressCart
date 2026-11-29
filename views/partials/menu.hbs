@@ -105,10 +105,12 @@
         </ul>
         <ul class="nav flex-column mt-5">
             <li class="nav-item">
-                <a class="nav-link" href="/admin/logout">
-                    {{{feather 'log-out'}}} &nbsp;
-                    {{ @root.__ "Logout" }}
-                </a>
+                <form method="POST" action="/admin/logout">
+                    <button class="nav-link btn btn-link" type="submit">
+                        {{{feather 'log-out'}}} &nbsp;
+                        {{ @root.__ "Logout" }}
+                    </button>
+                </form>
             </li>
         </ul>
     </div>
