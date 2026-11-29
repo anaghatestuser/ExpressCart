@@ -39,6 +39,12 @@ if(baseConfig === false){
 
 // Validate the payment gateway config
 _.forEach(config.paymentGateway, (gateway) => {
+    // Only simple gateway names are valid - reject anything that could
+    // traverse out of the payment directories
+    if(typeof gateway !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(gateway)){
+        console.log(colors.red('Skipping invalid payment gateway name, check your config.'));
+        return;
+    }
     if(ajv.validate(
             require(`./config/payment/schema/${gateway}`),
             require(`./config/payment/config/${gateway}`)) === false
@@ -357,7 +363,10 @@ if(!config.secretSession || config.secretSession === ''){
     updateConfigLocal({ secretSession: randomString });
 }
 
-app.enable('trust proxy');
+// Never trust X-Forwarded-* headers from any peer: req.ip/protocol/hostname/secure
+// must reflect the direct socket connection (CWE-348). A deployment behind a
+// reverse proxy must opt in with an explicit allowlist, e.g. app.set('trust proxy', 'loopback').
+app.set('trust proxy', false);
 app.use(helmet());
 app.set('port', process.env.PORT || 1111);
 app.use(logger('dev'));
@@ -370,6 +379,8 @@ app.use(session({
     cookie: {
         path: '/',
         httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
         maxAge: 900000
     },
     store: store
@@ -416,6 +427,12 @@ app.use('/', reviews);
 
 // Payment route(s)
 _.forEach(config.paymentGateway, (gateway) => {
+    // Only simple gateway names are valid - reject anything that could
+    // traverse out of the payments directory
+    if(typeof gateway !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(gateway)){
+        console.log(colors.red('Skipping invalid payment gateway name, check your config.'));
+        return;
+    }
     app.use(`/${gateway}`, require(`./lib/payments/${gateway}`));
 });
 
