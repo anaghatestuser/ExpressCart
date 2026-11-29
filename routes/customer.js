@@ -10,6 +10,7 @@ const {
     mongoSanitize,
     sendEmail,
     clearCustomer,
+    regenerateSession,
     sanitize
 } = require('../lib/common');
 const rateLimit = require('express-rate-limit');
@@ -19,7 +20,14 @@ const { restrict } = require('../lib/auth');
 
 const apiLimiter = rateLimit({
     windowMs: 300000, // 5 minutes
-    max: 5
+    max: 5,
+    // Key on the transport-layer peer address instead of req.ip. With
+    // 'trust proxy' enabled (app.js) req.ip is derived from the
+    // client-supplied X-Forwarded-For header, so rotating that header
+    // hands each request a fresh rate-limit bucket and defeats the limit.
+    keyGenerator: (req) => {
+        return (req.socket && req.socket.remoteAddress) || req.ip || '';
+    }
 });
 
 // insert a customer
@@ -58,6 +66,10 @@ router.post('/customer/create', async (req, res) => {
     // email is ok to be used.
     try{
         const newCustomer = await db.customers.insertOne(customerObj);
+
+        // Rotate the session ID as the session is now authenticated
+        await regenerateSession(req);
+
         indexCustomers(req.app)
         .then(() => {
             // Return the new customer
@@ -452,7 +464,7 @@ router.post('/customer/login_action', async (req, res) => {
     }
     // we have a customer under that email so we compare the password
     bcrypt.compare(req.body.loginPassword, customer.password)
-    .then((result) => {
+    .then(async (result) => {
         if(!result){
             // password is not correct
             res.status(400).json({
@@ -462,6 +474,9 @@ router.post('/customer/login_action', async (req, res) => {
         }
 
         // Customer login successful
+        // Rotate the session ID as the session is now authenticated
+        await regenerateSession(req);
+
         req.session.customerPresent = true;
         req.session.customerId = customer._id;
         req.session.customerEmail = customer.email;
@@ -619,14 +634,10 @@ router.post('/customer/check', (req, res) => {
 router.post('/customer/logout', (req, res) => {
     // Clear our session
     clearCustomer(req);
-    res.status(200).json({});
-});
-
-// logout the customer
-router.get('/customer/logout', (req, res) => {
-    // Clear our session
-    clearCustomer(req);
-    res.redirect('/customer/login');
+    if(req.xhr){
+        return res.status(200).json({});
+    }
+    return res.redirect('/customer/login');
 });
 
 module.exports = router;

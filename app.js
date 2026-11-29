@@ -370,6 +370,8 @@ app.use(session({
     cookie: {
         path: '/',
         httpOnly: true,
+        secure: process.env.NODE_ENV !== 'test',
+        sameSite: 'lax',
         maxAge: 900000
     },
     store: store
