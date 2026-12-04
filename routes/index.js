@@ -561,6 +561,12 @@ router.post('/product/updatecart', async (req, res, next) => {
         productQuantity = parseInt(productQuantity);
     }
 
+    // Check the quantity is a valid whole number (rejects NaN, objects, arrays, booleans, floats)
+    if(!Number.isInteger(productQuantity)){
+        res.status(400).json({ message: 'There was an error updating the cart. Please supply a valid quantity.', totalCartItems: Object.keys(req.session.cart).length });
+        return;
+    }
+
     if(productQuantity === 0){
         // quantity equals zero so we remove the item
         delete req.session.cart[cartItem.cartId];
@@ -697,6 +703,13 @@ router.post('/product/addtocart', async (req, res, next) => {
     const config = req.app.config;
     let productQuantity = req.body.productQuantity ? parseInt(req.body.productQuantity) : 1;
     const productComment = req.body.productComment ? req.body.productComment : null;
+
+    // Check the quantity is a valid number (parseInt of a non-numeric value yields NaN, which passes all comparison guards)
+    if(isNaN(productQuantity)){
+        return res.status(400).json({
+            message: 'Please supply a valid quantity.'
+        });
+    }
 
     // If maxQuantity set, ensure the quantity doesn't exceed that value
     if(config.maxQuantity && productQuantity > config.maxQuantity){
@@ -875,6 +888,11 @@ router.post('/product/addreview', async (req, res, next) => {
         if(!req.body.rating){
             return res.status(400).json({
                 message: 'Please supply a review rating'
+            });
+        }
+        if(!ObjectId.isValid(req.body.product)){
+            return res.status(400).json({
+                message: 'Please supply a valid product'
             });
         }
 
