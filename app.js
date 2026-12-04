@@ -21,6 +21,7 @@ const { runIndexing } = require('./lib/indexing');
 const { addSchemas } = require('./lib/schema');
 const { initDb, getDbUri } = require('./lib/db');
 const { writeGoogleData } = require('./lib/googledata');
+const { cleanHtml } = require('./lib/common');
 let handlebars = require('express-handlebars');
 const i18n = require('i18n');
 
@@ -39,9 +40,16 @@ if(baseConfig === false){
 
 // Validate the payment gateway config
 _.forEach(config.paymentGateway, (gateway) => {
+    const gatewaySchema = path.join(__dirname, 'config', 'payment', 'schema', `${gateway}`);
+    const gatewayConfig = path.join(__dirname, 'config', 'payment', 'config', `${gateway}`);
+    if(path.dirname(gatewaySchema) !== path.join(__dirname, 'config', 'payment', 'schema') ||
+        path.dirname(gatewayConfig) !== path.join(__dirname, 'config', 'payment', 'config')){
+        console.log(colors.red(`Invalid payment gateway: ${gateway}`));
+        process.exit(2);
+    }
     if(ajv.validate(
-            require(`./config/payment/schema/${gateway}`),
-            require(`./config/payment/config/${gateway}`)) === false
+            require(gatewaySchema),
+            require(gatewayConfig)) === false
         ){
         console.log(colors.red(`${gateway} config is incorrect: ${ajv.errorsText()}`));
         process.exit(2);
@@ -308,9 +316,12 @@ handlebars = handlebars.create({
             return options.inverse(this);
         },
         fixTags: (html) => {
+            if(!html){
+                return html;
+            }
             html = html.replace(/&gt;/g, '>');
             html = html.replace(/&lt;/g, '<');
-            return html;
+            return cleanHtml(html);
         },
         timeAgo: (date) => {
             return moment(date).fromNow();
@@ -357,7 +368,9 @@ if(!config.secretSession || config.secretSession === ''){
     updateConfigLocal({ secretSession: randomString });
 }
 
-app.enable('trust proxy');
+// Note: 'trust proxy' must not be enabled unconditionally. It is left
+// disabled (Express default) so req.ip always reflects the direct socket
+// peer and client-supplied X-Forwarded-For headers are never trusted.
 app.use(helmet());
 app.set('port', process.env.PORT || 1111);
 app.use(logger('dev'));
@@ -370,6 +383,10 @@ app.use(session({
     cookie: {
         path: '/',
         httpOnly: true,
+        // Never transmit the session cookie over plaintext HTTP. The test
+        // harness (supertest) runs against a plain-HTTP loopback server,
+        // so the Secure requirement is relaxed only under NODE_ENV=test.
+        secure: process.env.NODE_ENV !== 'test',
         maxAge: 900000
     },
     store: store
@@ -416,7 +433,12 @@ app.use('/', reviews);
 
 // Payment route(s)
 _.forEach(config.paymentGateway, (gateway) => {
-    app.use(`/${gateway}`, require(`./lib/payments/${gateway}`));
+    const gatewayRoutes = path.join(__dirname, 'lib', 'payments', `${gateway}`);
+    if(path.dirname(gatewayRoutes) !== path.join(__dirname, 'lib', 'payments')){
+        console.log(colors.red(`Invalid payment gateway: ${gateway}`));
+        process.exit(2);
+    }
+    app.use(`/${gateway}`, require(gatewayRoutes));
 });
 
 // catch 404 and forward to error handler
@@ -426,39 +448,31 @@ app.use((req, res, next) => {
     next(err);
 });
 
-// error handlers
-
-// development error handler
-// will print stacktrace
-if(app.get('env') === 'development'){
-    app.use((err, req, res, next) => {
-        console.error(colors.red(err.stack));
-        if(err && err.code === 'EACCES'){
-            res.status(400).json({ message: 'File upload error. Please try again.' });
-            return;
-        }
-        res.status(err.status || 500);
-        res.render('error', {
-            message: err.message,
-            error: err,
-            helpers: handlebars.helpers
-        });
-    });
-}
-
-// production error handler
-// no stacktraces leaked to user
+// error handler
+// no stacktraces or internal error details leaked to user
 app.use((err, req, res, next) => {
     console.error(colors.red(err.stack));
+    if(res.headersSent){
+        next(err);
+        return;
+    }
     if(err && err.code === 'EACCES'){
         res.status(400).json({ message: 'File upload error. Please try again.' });
         return;
     }
     res.status(err.status || 500);
     res.render('error', {
-        message: err.message,
+        message: err.status === 404 ? '404 Error - Page not found' : 'An error occurred. Please try again.',
         error: {},
         helpers: handlebars.helpers
+    }, (renderErr, html) => {
+        // Fall back to a static message if the error view cannot be rendered
+        if(renderErr){
+            console.error(colors.red(renderErr.stack || renderErr));
+            res.send('An error occurred. Please try again.');
+            return;
+        }
+        res.send(html);
     });
 });
 
