@@ -21,6 +21,7 @@ const { runIndexing } = require('./lib/indexing');
 const { addSchemas } = require('./lib/schema');
 const { initDb, getDbUri } = require('./lib/db');
 const { writeGoogleData } = require('./lib/googledata');
+const { cleanHtml } = require('./lib/common');
 let handlebars = require('express-handlebars');
 const i18n = require('i18n');
 
@@ -308,9 +309,12 @@ handlebars = handlebars.create({
             return options.inverse(this);
         },
         fixTags: (html) => {
+            if(!html){
+                return html;
+            }
             html = html.replace(/&gt;/g, '>');
             html = html.replace(/&lt;/g, '<');
-            return html;
+            return cleanHtml(html);
         },
         timeAgo: (date) => {
             return moment(date).fromNow();
@@ -370,7 +374,8 @@ app.use(session({
     cookie: {
         path: '/',
         httpOnly: true,
-        maxAge: 900000
+        maxAge: 900000,
+        secure: 'auto'
     },
     store: store
 }));
