@@ -132,7 +132,7 @@ router.get('/customer/account', async (req, res) => {
     const db = req.app.db;
     const config = req.app.config;
 
-    if(!req.session.customerPresent){
+    if(!req.session.customerPresent || !req.session.customerId){
         res.redirect('/customer/login');
         return;
     }
@@ -158,7 +158,7 @@ router.get('/customer/account', async (req, res) => {
 router.post('/customer/update', async (req, res) => {
     const db = req.app.db;
 
-    if(!req.session.customerPresent){
+    if(!req.session.customerPresent || !req.session.customerId){
         res.redirect('/customer/login');
         return;
     }
