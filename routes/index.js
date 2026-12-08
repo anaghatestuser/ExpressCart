@@ -561,6 +561,12 @@ router.post('/product/updatecart', async (req, res, next) => {
         productQuantity = parseInt(productQuantity);
     }
 
+    // Don't allow a non-numeric or non-finite quantity
+    if(!Number.isFinite(productQuantity)){
+        res.status(400).json({ message: 'There was an error updating the cart', totalCartItems: Object.keys(req.session.cart).length });
+        return;
+    }
+
     if(productQuantity === 0){
         // quantity equals zero so we remove the item
         delete req.session.cart[cartItem.cartId];
@@ -638,9 +644,18 @@ router.post('/product/updatecart', async (req, res, next) => {
         }
     }
 
+    // Calculate the new item total
+    const totalItemPrice = productPrice * productQuantity;
+
+    // Don't allow a non-finite item total
+    if(!Number.isFinite(totalItemPrice)){
+        res.status(400).json({ message: 'There was an error updating the cart', totalCartItems: Object.keys(req.session.cart).length });
+        return;
+    }
+
     // Update the cart
     req.session.cart[cartItem.cartId].quantity = productQuantity;
-    req.session.cart[cartItem.cartId].totalItemPrice = productPrice * productQuantity;
+    req.session.cart[cartItem.cartId].totalItemPrice = totalItemPrice;
 
     // update total cart amount
     await updateTotalCart(req, res);
@@ -697,6 +712,11 @@ router.post('/product/addtocart', async (req, res, next) => {
     const config = req.app.config;
     let productQuantity = req.body.productQuantity ? parseInt(req.body.productQuantity) : 1;
     const productComment = req.body.productComment ? req.body.productComment : null;
+
+    // Don't allow a non-numeric or non-finite quantity
+    if(!Number.isFinite(productQuantity)){
+        return res.status(400).json({ message: 'Error updating cart. Please try again.' });
+    }
 
     // If maxQuantity set, ensure the quantity doesn't exceed that value
     if(config.maxQuantity && productQuantity > config.maxQuantity){

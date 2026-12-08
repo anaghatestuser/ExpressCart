@@ -1,6 +1,7 @@
 const express = require('express');
 const {
     clearSessionValue,
+    escapeRegex,
     getCountryList,
     getId,
     sendEmail,
@@ -61,7 +62,7 @@ router.get('/admin/orders/bystatus/:orderstatus', restrict, async (req, res, nex
     }
 
     // case insensitive search
-    const regex = new RegExp(['^', req.params.orderstatus, '$'].join(''), 'i');
+    const regex = new RegExp(['^', escapeRegex(req.params.orderstatus), '$'].join(''), 'i');
     const orders = await db.orders.find({ orderStatus: regex }).sort({ orderDate: -1 }).limit(10).toArray();
 
     // If API request, return json
