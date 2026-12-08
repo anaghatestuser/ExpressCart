@@ -15,6 +15,7 @@ const { validateJson } = require('../lib/schema');
 const {
     clearSessionValue,
     mongoSanitize,
+    escapeRegex,
     getThemes,
     getId,
     allowedMimeType,
@@ -35,12 +36,26 @@ const {
     orderMenu
 } = require('../lib/menu');
 const ObjectId = require('mongodb').ObjectID;
+const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const csrfProtection = csrf({ cookie: true });
+
+// Limit repeated failed login attempts. Successful logins are not counted
+// so legitimate users are never locked out.
+const loginLimiter = rateLimit({
+    windowMs: 300000, // 5 minutes
+    max: 5,
+    skipSuccessfulRequests: true
+});
 
 // Regex
 const emailRegex = /\S+@\S+\.\S+/;
 const numericRegex = /^\d*\.?\d*$/;
+
+// A dummy password hash compared against when no user exists with the
+// supplied email, so a failed login responds the same - and takes the same
+// time - whether the email is unknown or the password is wrong
+const unknownUserHash = bcrypt.hashSync('not-a-real-password', 10);
 
 // Admin section
 router.get('/admin', restrict, (req, res, next) => {
@@ -90,27 +105,30 @@ router.get('/admin/login', async (req, res) => {
 });
 
 // login the user and check the password
-router.post('/admin/login_action', async (req, res) => {
+router.post('/admin/login_action', loginLimiter, async (req, res) => {
     const db = req.app.db;
 
     const user = await db.users.findOne({ userEmail: mongoSanitize(req.body.email) });
-    if(!user || user === null){
-        res.status(400).json({ message: 'A user with that email does not exist.' });
-        return;
-    }
 
-    // we have a user under that email so we compare the password
-    bcrypt.compare(req.body.password, user.userPassword)
+    // Compare against a dummy hash when no user exists with that email so a
+    // failed login takes the same amount of time either way
+    const passwordHash = user ? user.userPassword : unknownUserHash;
+
+    bcrypt.compare(req.body.password, passwordHash)
         .then((result) => {
-            if(result){
-                req.session.user = req.body.email;
-                req.session.usersName = user.usersName;
-                req.session.userId = user._id.toString();
-                req.session.isAdmin = user.isAdmin;
-                res.status(200).json({ message: 'Login successful' });
+            // Return the same response for an unknown email as for a wrong
+            // password so the login cannot be used to enumerate users
+            if(!user || !result){
+                res.status(400).json({ message: 'Access denied. Check password and try again.' });
                 return;
             }
-            // password is not correct
+            req.session.user = req.body.email;
+            req.session.usersName = user.usersName;
+            req.session.userId = user._id.toString();
+            req.session.isAdmin = user.isAdmin;
+            res.status(200).json({ message: 'Login successful' });
+        })
+        .catch(() => {
             res.status(400).json({ message: 'Access denied. Check password and try again.' });
         });
 });
@@ -452,16 +470,16 @@ router.post('/admin/settings/menu/saveOrder', restrict, checkAccess, (req, res) 
 });
 
 // validate the permalink
-router.post('/admin/validatePermalink', async (req, res) => {
+router.post('/admin/validatePermalink', restrict, async (req, res) => {
     // if doc id is provided it checks for permalink in any products other that one provided,
     // else it just checks for any products with that permalink
     const db = req.app.db;
 
     let query = {};
     if(typeof req.body.docId === 'undefined' || req.body.docId === ''){
-        query = { productPermalink: req.body.permalink };
+        query = { productPermalink: mongoSanitize(req.body.permalink) };
     }else{
-        query = { productPermalink: req.body.permalink, _id: { $ne: getId(req.body.docId) } };
+        query = { productPermalink: mongoSanitize(req.body.permalink), _id: { $ne: getId(req.body.docId) } };
     }
 
     const products = await db.products.countDocuments(query);
@@ -686,8 +704,28 @@ router.post('/admin/file/url', restrict, checkAccess, async (req, res) => {
 });
 
 // upload the file
-const upload = multer({ dest: 'public/uploads/' });
-router.post('/admin/file/upload', restrict, checkAccess, upload.single('uploadFile'), async (req, res) => {
+const upload = multer({
+    dest: 'public/uploads/',
+    limits: {
+        fileSize: fileSizeLimit,
+        files: 1
+    }
+});
+
+// Wrap the multer middleware so upload errors (eg: file too large) are
+// rejected before any further processing of the request
+const uploadFile = (req, res, next) => {
+    upload.single('uploadFile')(req, res, (err) => {
+        if(err){
+            // Return error
+            res.status(400).json({ message: 'File type not allowed or too large. Please try again.' });
+            return;
+        }
+        next();
+    });
+};
+
+router.post('/admin/file/upload', restrict, checkAccess, uploadFile, async (req, res) => {
     const db = req.app.db;
 
     if(req.file){
@@ -763,7 +801,7 @@ router.post('/admin/testEmail', restrict, (req, res) => {
     res.status(200).json({ message: 'Test email sent' });
 });
 
-router.post('/admin/searchall', restrict, async (req, res, next) => {
+router.post('/admin/searchall', restrict, checkAccess, async (req, res, next) => {
     const db = req.app.db;
     const searchValue = req.body.searchValue;
     const limitReturned = 5;
@@ -821,17 +859,18 @@ router.post('/admin/searchall', restrict, async (req, res, next) => {
         productQuery.productPrice = req.body.searchValue;
     }else{
         // String searches
+        const escapedSearchValue = escapeRegex(searchValue);
         customerQuery.$or = [
-            { firstName: { $regex: new RegExp(searchValue, 'img') } },
-            { lastName: { $regex: new RegExp(searchValue, 'img') } }
+            { firstName: { $regex: new RegExp(escapedSearchValue, 'img') } },
+            { lastName: { $regex: new RegExp(escapedSearchValue, 'img') } }
         ];
         orderQuery.$or = [
-            { orderFirstname: { $regex: new RegExp(searchValue, 'img') } },
-            { orderLastname: { $regex: new RegExp(searchValue, 'img') } }
+            { orderFirstname: { $regex: new RegExp(escapedSearchValue, 'img') } },
+            { orderLastname: { $regex: new RegExp(escapedSearchValue, 'img') } }
         ];
         productQuery.$or = [
-            { productTitle: { $regex: new RegExp(searchValue, 'img') } },
-            { productDescription: { $regex: new RegExp(searchValue, 'img') } }
+            { productTitle: { $regex: new RegExp(escapedSearchValue, 'img') } },
+            { productDescription: { $regex: new RegExp(escapedSearchValue, 'img') } }
         ];
     }
 
