@@ -3,6 +3,10 @@ const yenv = require('yenv');
 if(fs.existsSync('./env.yaml')){
     process.env = yenv('env.yaml', { strict: false });
 }
+// Default to production mode unless explicitly told otherwise. This keeps
+// verbose development error handling (stack traces and internal error
+// details sent to clients) strictly opt-in.
+process.env.NODE_ENV = process.env.NODE_ENV || 'production';
 const path = require('path');
 const express = require('express');
 const logger = require('morgan');
@@ -365,7 +369,7 @@ app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser(config.secretCookie));
 app.use(session({
     resave: true,
-    saveUninitialized: true,
+    saveUninitialized: false,
     secret: config.secretSession,
     cookie: {
         path: '/',
@@ -439,8 +443,8 @@ if(app.get('env') === 'development'){
         }
         res.status(err.status || 500);
         res.render('error', {
-            message: err.message,
-            error: err,
+            message: err.status === 404 ? 'Not Found' : 'An error occurred. Please try again.',
+            error: {},
             helpers: handlebars.helpers
         });
     });
@@ -456,7 +460,7 @@ app.use((err, req, res, next) => {
     }
     res.status(err.status || 500);
     res.render('error', {
-        message: err.message,
+        message: err.status === 404 ? 'Not Found' : 'An error occurred. Please try again.',
         error: {},
         helpers: handlebars.helpers
     });
@@ -488,15 +492,35 @@ initDb(config.databaseConnectionString, async (err, db) => {
 
     // Fire up the cron job to clear temp held stock
     cron.schedule('*/1 * * * *', async () => {
-        const validSessions = await db.sessions.find({}).toArray();
-        const validSessionIds = [];
-        _.forEach(validSessions, (value) => {
-            validSessionIds.push(value._id);
+        // Find cart holds which no longer have a valid session. The set
+        // difference is calculated by MongoDB so the sessions collection
+        // is never loaded into the Node heap.
+        const invalidCarts = await db.cart.aggregate([
+            {
+                $lookup: {
+                    from: 'sessions',
+                    localField: 'sessionId',
+                    foreignField: '_id',
+                    as: 'session'
+                }
+            },
+            { $match: { session: { $size: 0 } } },
+            { $project: { _id: 1 } }
+        ]).toArray();
+
+        // Nothing to remove
+        if(invalidCarts.length === 0){
+            return;
+        }
+
+        const invalidCartIds = [];
+        _.forEach(invalidCarts, (value) => {
+            invalidCartIds.push(value._id);
         });
 
         // Remove any invalid cart holds
         await db.cart.deleteMany({
-            sessionId: { $nin: validSessionIds }
+            _id: { $in: invalidCartIds }
         });
     });
 

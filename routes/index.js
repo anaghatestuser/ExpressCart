@@ -855,7 +855,7 @@ router.post('/product/addreview', async (req, res, next) => {
     // Check if module enabled
     if(config.modules.enabled.reviews){
         // Check if a customer is logged in
-        if(!req.session.customerPresent){
+        if(!req.session.customerPresent || !req.session.customerId){
             return res.status(400).json({
                 message: 'You need to be logged in to create a review'
             });
