@@ -14,10 +14,13 @@
         },        
         "priceApi": {
             "type": "string"
+        },
+        "balanceApi": {
+            "type": "string"
         }
     },
     "required": [
-        "description", "apiKey", "hostUrl", "newAddressApi", "priceApi"
+        "description", "apiKey", "hostUrl", "newAddressApi", "priceApi", "balanceApi"
     ],
     "additionalProperties": false
 }
