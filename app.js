@@ -372,7 +372,33 @@ app.use(session({
         httpOnly: true,
         maxAge: 900000
     },
-    store: store
+    // Only persist sessions which hold application data. A session that
+    // carries nothing but its cookie (or only nulled-out values) is never
+    // written to the store, so anonymous requests cannot force unbounded
+    // growth of the sessions collection. If the client presented the
+    // matching session cookie, any previously persisted (now emptied)
+    // document is removed instead of being rewritten.
+    store: Object.create(store, {
+        set: {
+            value: (sid, sess, cb) => {
+                const hasData = Object.keys(sess).some((key) => {
+                    return key !== 'cookie' && sess[key] !== null && sess[key] !== undefined;
+                });
+                if(hasData){
+                    store.set(sid, sess, cb);
+                    return;
+                }
+                const cookieHeader = sess.req && sess.req.headers ? sess.req.headers.cookie : undefined;
+                if(typeof cookieHeader === 'string' && cookieHeader.indexOf(sid) !== -1){
+                    store.destroy(sid, cb);
+                    return;
+                }
+                if(cb){
+                    cb(null);
+                }
+            }
+        }
+    })
 }));
 
 app.use(express.json({
